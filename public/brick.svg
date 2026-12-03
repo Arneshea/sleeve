@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="128" viewBox="0 0 320 128">
+<defs><filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".3" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope=".19"/></feComponentTransfer><feBlend in="SourceGraphic" mode="multiply"/></filter><linearGradient id="face" x2="0" y2="1"><stop stop-color="#a67e65"/><stop offset=".13" stop-color="#906851"/><stop offset=".85" stop-color="#815940"/><stop offset="1" stop-color="#624634"/></linearGradient></defs>
+<path fill="#51473c" d="M0 0h320v128H0z"/>
+<g fill="url(#face)" stroke="#b5957355" stroke-width="1" filter="url(#grain)"><rect x="3" y="3" width="153" height="57" rx="3"/><rect x="162" y="3" width="154" height="57" rx="2"/><rect x="-77" y="67" width="153" height="57" rx="3"/><rect x="82" y="67" width="154" height="57" rx="2"/><rect x="242" y="67" width="154" height="57" rx="3"/></g>
+<g fill="none" stroke="#392a2133"><path d="m12 19 28-2 12 7 59-4m59 26 36-3 32 6 46-3M91 84l39 6 23-7 65 9M9 111l21-7 26 8m199-13 24 4 19-7"/></g></svg>
