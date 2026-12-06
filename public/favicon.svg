@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">
+  <rect width="28" height="28" rx="5" fill="#192a38"/>
+  <!-- Disc3 icon from Lucide (ISC license). -->
+  <g transform="translate(2 2)" fill="none" stroke="#dde9e8" stroke-width="2" stroke-linecap="round">
+    <circle cx="12" cy="12" r="10"/>
+    <path d="M6 12c0-1.7.7-3.2 1.8-4.2M18 12c0 1.7-.7 3.2-1.8 4.2"/>
+    <circle cx="12" cy="12" r="2"/>
+  </g>
+</svg>

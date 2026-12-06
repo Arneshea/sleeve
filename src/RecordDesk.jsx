@@ -106,7 +106,7 @@ export function TrackSearch({ onSelect, onBrowse, busy, device }) {
     </Picker>}</>;
 }
 
-function VinylRack({ songs, choose, move, busy, message, currentUri }) {
+function VinylRack({ songs, choose, move, busy, message, currentUri, browseMore }) {
   const rail = useRef(null);
   const slideTarget = useRef(null);
   const gesture = useRef(null);
@@ -298,7 +298,11 @@ function VinylRack({ songs, choose, move, busy, message, currentUri }) {
       })}
       {!songs.length && <p className="rack-empty" role="status">{message}</p>}
     </div>
-    <button className="rack-arrow" aria-label="Slide records right" disabled={edges[1]} onClick={() => slide(1)}><ChevronRight/></button>
+    <button className="rack-arrow"
+      aria-label={edges[1] && browseMore ? 'Browse more songs in this collection' : 'Slide records right'}
+      title={edges[1] && browseMore ? 'Browse more songs in this collection' : undefined}
+      disabled={edges[1] && !browseMore}
+      onClick={() => edges[1] ? browseMore?.() : slide(1)}><ChevronRight/></button>
     {hover && !drag && <span className="spine-caption" style={{left: hover.x}}>{hover.label}</span>}
   </div>;
 }
@@ -379,6 +383,15 @@ export default function RecordDesk({ cabinet, fillDrawers, chosen, browsing, onB
   const source = context || chosen || previewSource?.uri;
   const edited = queueEdit && queueEdit.anchor === (current?.uri || '') && (current || queueEdit.source === previewSource?.uri);
   const rackSongs = edited ? queueEdit.songs : songs.length ? songs : previewSongs;
+  const collectionContext = /^(spotify):(?<type>album|playlist):(?<id>[^:]+)$/.exec(context || '')?.groups;
+  const browseMore = rackSongs.length && (previewSource || collectionContext) ? () => {
+    const item = previewSource || [...drawers, ...collections].find(row => row?.uri === context);
+    onBrowse(item || {
+      ...collectionContext,
+      uri: context,
+      name: collectionContext.type === 'album' ? 'Songs in this album' : 'Songs in this playlist',
+    });
+  } : undefined;
   useEffect(() => {
     if (queueEdit && !current && previewSource && queueEdit.source !== previewSource.uri) clearQueueEdit(null);
   }, [queueEdit, current, previewSource, clearQueueEdit]);
@@ -397,7 +410,7 @@ export default function RecordDesk({ cabinet, fillDrawers, chosen, browsing, onB
     onBrowse(item);
   }
   return <section className="library" aria-label="Record cabinet">
-    <VinylRack songs={rackSongs} move={move} busy={busy} currentUri={current?.uri}
+    <VinylRack songs={rackSongs} move={move} busy={busy} currentUri={current?.uri} browseMore={browseMore}
       message={loading ? 'Loading your library…' : 'Open a drawer or search for a song'}
       choose={(song, index) => edited ? startEditedQueue(queueEdit, index)
         : songs.length ? chooseQueuedSong(songs, index) : onSelect(previewSource, song)}/>
