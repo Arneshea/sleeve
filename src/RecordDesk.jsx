@@ -106,7 +106,7 @@ export function TrackSearch({ onSelect, onBrowse, busy, device }) {
     </Picker>}</>;
 }
 
-function VinylRack({ songs, choose, move, busy, message, currentUri, browseMore }) {
+function VinylRack({ songs, choose, move, remove, busy, message, currentUri, browseMore }) {
   const rail = useRef(null);
   const slideTarget = useRef(null);
   const gesture = useRef(null);
@@ -133,16 +133,21 @@ function VinylRack({ songs, choose, move, busy, message, currentUri, browseMore 
   }, [sequence]);
   useEffect(() => () => {
     cancelAnimationFrame(gesture.current?.frame);
+    gesture.current?.firebox?.classList.remove('fire-drop-ready');
     gesture.current?.copy?.remove();
     gesture.current = null;
   }, [sequence]);
   function updateDrag(g) {
+    const fire = g.firebox?.getBoundingClientRect();
+    g.overFire = !!fire && g.x >= fire.left && g.x <= fire.right && g.y >= fire.top && g.y <= fire.bottom;
+    g.firebox?.classList.toggle('fire-drop-ready', g.overFire);
     const delta = g.x - g.start + rail.current.scrollLeft - g.scroll;
     const to = Math.max(currentUri ? 1 : 0, Math.min(songs.length - 1, g.from + Math.round(delta / g.stride)));
     g.copy.style.transform = `translate3d(${g.x-g.start}px,${g.y-g.startY-9}px,0) scale(1.08) rotate(-3deg)`;
-    if (g.to !== to) {
+    if (g.to !== to || g.overFire !== g.highlightedFire) {
       g.to = to;
-      setDrag({ from:g.from, to, stride:g.stride, sequence });
+      g.highlightedFire = g.overFire;
+      setDrag({ from:g.from, to:g.overFire ? g.from : to, stride:g.stride, sequence });
     }
   }
   function trackPointer() {
@@ -161,6 +166,7 @@ function VinylRack({ songs, choose, move, busy, message, currentUri, browseMore 
     if (drag || (from === 0 && currentUri) || songs.length < 2) return;
     const el = rail.current;
     gesture.current = { from, to:from, start:e.clientX, startY:e.clientY, x:e.clientX, y:e.clientY, id:e.pointerId, sequence,
+      firebox:currentUri ? el.closest('.spotify-room')?.querySelector('.firebox') : null,
       scroll:el.scrollLeft, stride:Math.max(1, el.children[1].offsetLeft - el.children[0].offsetLeft), button:e.currentTarget };
   }
   function pointerMove(e) {
@@ -189,7 +195,19 @@ function VinylRack({ songs, choose, move, busy, message, currentUri, browseMore 
     cancelAnimationFrame(g.frame);
     gesture.current = null;
     if (commit && g.active) { g.x=e.clientX; g.y=e.clientY; updateDrag(g); }
-    const drop = commit && g.active && !busy && sequence === g.sequence && g.from !== g.to;
+    g.firebox?.classList.remove('fire-drop-ready');
+    if (commit && g.active && !busy && sequence === g.sequence && g.overFire) {
+      try {
+        if (await remove(g.from)) burnSleeve(g);
+        else g.copy.remove();
+      } finally {
+        setDrag(null);
+      }
+      return;
+    }
+    const rack = rail.current.getBoundingClientRect();
+    const onRack = g.x >= rack.left && g.x <= rack.right && g.y >= rack.top - 30 && g.y <= rack.bottom;
+    const drop = commit && onRack && g.active && !busy && sequence === g.sequence && g.from !== g.to;
     if (g.copy) {
       const dx = ((drop ? g.to : g.from) - g.from) * g.stride + g.scroll - rail.current.scrollLeft;
       const goal = `translateX(${dx}px)`;
@@ -204,6 +222,28 @@ function VinylRack({ songs, choose, move, busy, message, currentUri, browseMore 
         await move(g.from, g.to);
       }
     } finally { setDrag(null); }
+  }
+  function burnSleeve(g) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !g.firebox.isConnected) {
+      g.copy.remove();
+      return;
+    }
+    const fire = g.firebox.getBoundingClientRect();
+    const sleeve = g.copy.getBoundingClientRect();
+    const x = g.x - g.start + fire.left + (fire.width - sleeve.width) / 2 - sleeve.left;
+    const y = g.y - g.startY - 9 + fire.top + fire.height * .68 - sleeve.height / 2 - sleeve.top;
+    const animation = g.copy.animate([
+      { transform:g.copy.style.transform },
+      { transform:`translate(${x}px,${y}px) rotate(18deg) scale(.5)`, filter:'brightness(1.5) sepia(1)', offset:.45 },
+      { transform:`translate(${x}px,${y + 10}px) rotate(26deg) scale(.15)`, filter:'brightness(.2)', opacity:0 },
+    ], { duration:420, easing:'ease-in', fill:'both' });
+    const smoke = document.createElement('span');
+    smoke.className = 'sleeve-smoke';
+    smoke.setAttribute('aria-hidden', 'true');
+    Object.assign(smoke.style, { left:fire.left + fire.width / 2 + 'px', top:fire.top + fire.height * .68 + 'px' });
+    document.body.append(smoke);
+    smoke.addEventListener('animationend', () => smoke.remove(), { once:true });
+    animation.finished.catch(() => {}).finally(() => g.copy.remove());
   }
   function slide(direction) {
     const el = rail.current;
@@ -411,6 +451,7 @@ export default function RecordDesk({ cabinet, fillDrawers, chosen, browsing, onB
   }
   return <section className="library" aria-label="Record cabinet">
     <VinylRack songs={rackSongs} move={move} busy={busy} currentUri={current?.uri} browseMore={browseMore}
+      remove={index => reorderQueue(rackSongs.filter((_, position) => position !== index), edited ? queueEdit.source : source)}
       message={loading ? 'Loading your library…' : 'Open a drawer or search for a song'}
       choose={(song, index) => edited ? startEditedQueue(queueEdit, index)
         : songs.length ? chooseQueuedSong(songs, index) : onSelect(previewSource, song)}/>
