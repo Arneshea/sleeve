@@ -1,3 +1,4 @@
+import { usePlaybackShortcut } from './usePlaybackShortcut.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { usePreference, useRoomLighting } from './room-preferences';
@@ -99,6 +100,7 @@ function App() {
       setConnecting(false);
     }
   }
+  const playButton = usePlaybackShortcut(!spotifyConnected && !dialog);
   if (spotifyConnected) return <SpotifyRoom onDisconnect={() => { setSpotifyConnected(false); setPlaying(false); setProgress(0); }}/ >;
   return <div className={`app ${night ? 'night' : ''}`}>
     <RoomAtmosphere night={night}/>
@@ -116,7 +118,7 @@ function App() {
         <div className="transport">
           <button className={`icon-button ${repeat ? 'active' : ''}`} aria-label="Repeat" aria-pressed={repeat} onClick={() => setRepeat(!repeat)}><Repeat2 size={18}/></button>
           <button className="icon-button" aria-label="Previous record" onClick={() => advance(-1)}><SkipBack size={21}/></button>
-          <button className="play" onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>{playing ? <Pause size={23} fill="currentColor"/> : <Play size={23} fill="currentColor"/>}</button>
+          <button className="play" ref={playButton} onClick={toggle} aria-label={playing ? 'Pause' : 'Play'}>{playing ? <Pause size={23} fill="currentColor"/> : <Play size={23} fill="currentColor"/>}</button>
           <button className="icon-button" aria-label="Next record" onClick={() => advance(1)}><SkipForward size={21}/></button>
           <button className={`icon-button ${shuffle ? 'active' : ''}`} aria-label="Shuffle" aria-pressed={shuffle} disabled={!!local} onClick={() => setShuffle(!shuffle)}><Shuffle size={17}/></button>
         </div>
