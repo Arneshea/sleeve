@@ -30,7 +30,8 @@ export async function firstCollectionTrack(item) {
 }
 
 function Thumbnail({ item }) {
-  const url = (item?.images || item?.album?.images)?.at(-1)?.url;
+  const images = item?.images || item?.album?.images || [];
+  const url = images[images.length - 1]?.url;
   return url ? <img src={url} alt="" loading="lazy"/> : <Disc3 aria-hidden="true" size={20}/>;
 }
 
@@ -308,7 +309,8 @@ function VinylRack({ songs, choose, move, remove, busy, message, currentUri, bro
       {songs.map((song, i) => {
         const label = song.name + ' · ' + artist(song);
         const artwork = song.album?.images;
-        const cover = artwork?.findLast(image => image.width >= 160)?.url || artwork?.[0]?.url;
+        const largeEnough = artwork?.filter(image => image.width >= 160) || [];
+        const cover = largeEnough[largeEnough.length - 1]?.url || artwork?.[0]?.url;
         let shift = 0;
         const moving = drag?.sequence === sequence ? drag : null;
         if (moving) {

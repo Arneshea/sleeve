@@ -7,6 +7,12 @@ let refreshing;
 let generation = 0;
 let cooldown = 0;
 const read = key => { try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; } };
+function requestTimeout(milliseconds) {
+  if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(milliseconds);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), milliseconds);
+  return controller.signal;
+}
 export const hasAlbumAccess = () => (read(TOKEN_KEY)?.scope || '').split(' ').includes('user-library-read');
 export const hasSession = () => !!read(TOKEN_KEY)?.refresh_token;
 export const clientId = () => localStorage.getItem(CLIENT_KEY) || import.meta.env?.VITE_SPOTIFY_CLIENT_ID || '';
@@ -45,7 +51,7 @@ export async function beginLogin(id) {
 }
 async function tokenRequest(body, old) {
   const epoch = generation;
-  const response = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body), signal: AbortSignal.timeout(20000) });
+  const response = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body), signal: requestTimeout(20000) });
   if (!response.ok) { if (response.status === 400 || response.status === 401) disconnect(); throw new Error('Spotify sign-in could not be completed. Check your Client ID and redirect URI, then connect again.'); }
   const data = await response.json();
   if (epoch !== generation) throw new Error('Connection cancelled.');
@@ -78,7 +84,7 @@ export async function spotifyRequest(path, options = {}, retry = true) {
   if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Invalid Spotify API path.');
   if (Date.now() < cooldown) throw new Error(authError(429, Math.ceil((cooldown - Date.now()) / 1000)));
   const token = await accessToken();
-  const response = await fetch(`https://api.spotify.com/v1${path}`, { ...options, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
+  const response = await fetch(`https://api.spotify.com/v1${path}`, { ...options, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, signal: requestTimeout(20000) });
   if (response.status === 401 && retry) { await accessToken(true); return spotifyRequest(path, options, false); }
   if (!response.ok) {
     const seconds = Number(response.headers.get('Retry-After')) || 30;
