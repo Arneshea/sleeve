@@ -1,3 +1,4 @@
+import { cabinetKey } from './drawer-cabinet.js';
 const TOKEN_KEY = 'sleeve.spotify.session';
 const AUTH_KEY = 'sleeve.spotify.auth';
 const CLIENT_KEY = 'sleeve.spotify.client';
@@ -10,7 +11,16 @@ export const hasAlbumAccess = () => (read(TOKEN_KEY)?.scope || '').split(' ').in
 export const hasSession = () => !!read(TOKEN_KEY)?.refresh_token;
 export const clientId = () => localStorage.getItem(CLIENT_KEY) || import.meta.env?.VITE_SPOTIFY_CLIENT_ID || '';
 export const redirectUri = () => `${location.origin}/callback`;
-export function disconnect() { generation++; sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(AUTH_KEY); }
+function clearCabinet() {
+  sessionStorage.removeItem(cabinetKey);
+  sessionStorage.removeItem('sleeve.drawer-use');
+}
+export function disconnect() {
+  generation++;
+  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(AUTH_KEY);
+  clearCabinet();
+}
 export function authError(status, seconds) {
   if (status === 401) return 'Your Spotify session expired. Disconnect and connect again.';
   if (status === 403) return 'Spotify denied access. Check Premium, your developer app’s test-user allowlist, and the requested permissions.';
@@ -20,6 +30,9 @@ export function authError(status, seconds) {
 }
 function randomString() { return Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join(''); }
 export async function beginLogin(id) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Spotify sign-in requires HTTPS on this device. Open the hosted HTTPS version, or use the 127.0.0.1 preview on the computer running Sleeve.');
+  }
   if (!/^[a-f0-9]{32}$/i.test(id.trim())) throw new Error('Enter the 32-character Client ID from your Spotify app settings.');
   const verifier = randomString(), state = randomString();
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
@@ -42,13 +55,16 @@ async function tokenRequest(body, old) {
   return session.access_token;
 }
 export async function finishLogin() {
-  if (location.pathname !== '/callback') return false;
   const params = new URLSearchParams(location.search), pending = read(AUTH_KEY);
+  // Cloudflare can canonicalize the callback rewrite to the homepage.
+  const returnedToHome = location.pathname === '/' && pending && (params.has('code') || params.has('error'));
+  if (location.pathname !== '/callback' && !returnedToHome) return false;
   history.replaceState({}, '', '/');
   sessionStorage.removeItem(AUTH_KEY);
   if (params.has('error')) throw new Error('Spotify connection was cancelled. Your demo room is still available.');
   if (!pending || params.get('state') !== pending.state || Date.now() - pending.created > 600000 || !params.get('code')) throw new Error('This sign-in link is invalid or expired. Start a new connection from this tab.');
   await tokenRequest({ grant_type: 'authorization_code', code: params.get('code'), redirect_uri: pending.redirect, client_id: pending.client, code_verifier: pending.verifier });
+  clearCabinet();
   return true;
 }
 export async function accessToken(force = false) {
@@ -69,7 +85,8 @@ export async function spotifyRequest(path, options = {}, retry = true) {
     if (response.status === 429) cooldown = Date.now() + seconds * 1000;
     throw new Error(authError(response.status, seconds));
   }
-  return response.status === 204 ? null : response.json();
+  if (response.status === 204 || (options.method === 'PUT' && path.startsWith('/me/player'))) return null;
+  try { return await response.json(); } catch { throw new Error('Spotify returned an unreadable response. Please try again.'); }
 }
 let sdkPromise;
 export function loadSDK() {

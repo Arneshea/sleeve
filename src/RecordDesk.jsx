@@ -1,16 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Disc3, Library, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Disc3, Library, Search } from 'lucide-react';
+import { CollectionButton, Picker, TrackList } from './CollectionPicker';
 import { beginLogin, clientId, spotifyRequest, hasAlbumAccess } from './spotify-api';
 import './record-desk.css';
+import { moveSleeve } from './queue-order';
 
 const playable = song => song?.uri?.startsWith('spotify:track:') && song.is_playable !== false;
 const artist = song => song.artists?.map(item => item.name).join(', ') || '';
 const colors = ['#bf8760', '#768da8', '#829779', '#b88081', '#bca675', '#8183a2'];
-async function collectionPage(source) {
+const searchKinds = { track:'Songs', album:'Albums', playlist:'Playlists', artist:'Artists' };
+function resultSubtitle(item) {
+  if (item.type === 'artist') return 'Artist';
+  if (item.type === 'playlist') return ['Playlist', item.owner?.display_name].filter(Boolean).join(' · ');
+  return [item.type === 'album' ? 'Album' : 'Song', artist(item)].filter(Boolean).join(' · ');
+}
+async function collectionPage(source, offset = 0) {
   const album = source.type === 'album';
   const path = album ? '/albums/' + source.id + '/tracks' : '/playlists/' + source.id + '/items';
-  const page = await spotifyRequest(path + '?limit=50');
-  return page.items.map(row => album ? { ...row, album: source } : row?.item || row?.track).filter(playable);
+  const page = await spotifyRequest(path + '?limit=50&offset=' + offset);
+  return {
+    songs: page.items.map(row => album ? { ...row, album:source } : row?.item || row?.track),
+    next: page.next && page.items.length ? offset + page.items.length : null,
+  };
+}
+
+export async function firstCollectionTrack(item) {
+  const page = await collectionPage(item);
+  return page.songs.find(playable)?.uri;
 }
 
 function Thumbnail({ item }) {
@@ -18,46 +34,84 @@ function Thumbnail({ item }) {
   return url ? <img src={url} alt="" loading="lazy"/> : <Disc3 aria-hidden="true" size={20}/>;
 }
 
-function Picker({ title, close, children }) {
-  const ref = useRef(null);
+export function CollectionTracks({ item, close, onPlay, busy, device, reconnect }) {
+  const [tracks, setTracks] = useState([]);
+  const [offset, setOffset] = useState(0);
+  const [next, setNext] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
-    const dialog = ref.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return <dialog className="desk-picker" ref={ref} aria-label={title} onCancel={close}
-    onClick={e => { if (e.target === ref.current) close(); }}>
-    <div className="picker-body"><div className="picker-heading"><h2>{title}</h2><button aria-label="Close" onClick={close}><X size={19}/></button></div>{children}</div>
-  </dialog>;
+    let live = true;
+    setLoading(true); setError('');
+    collectionPage(item, offset).then(page => {
+      if (!live) return;
+      const rows = page.songs.map((song, i) => ({
+        position:offset + i, name:song?.name || 'Unavailable track', artist:artist(song || {}),
+        playable:playable(song), uri:song?.uri,
+      }));
+      setTracks(prior => [...prior, ...rows]);
+      setNext(page.next);
+    }).catch(e => { if (live) setError('Spotify could not show these tracks. ' + e.message); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [item, offset, retry]);
+  const empty = !loading && !error && !tracks.length;
+  return <TrackList title={item.name} close={close} tracks={tracks} disabled={!device || busy || empty}
+    play={track => { close(); onPlay(item, track || tracks.find(row => row.playable)); }}
+    status={error || (loading ? 'Loading songs…' : empty ? 'This collection is empty.' : '')}
+    footer={<>{error && <button onClick={() => setRetry(n => n + 1)}>Retry track list</button>}
+      {!loading && !error && next !== null && <button onClick={() => setOffset(next)}>More songs</button>}
+      {!device && <button onClick={reconnect}>Reconnect player</button>}</>}/>;
 }
 
-export function TrackSearch({ play, busy }) {
+export function TrackSearch({ onSelect, onBrowse, busy, device }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [result, setResult] = useState({ songs: [], message: '' });
+  const [kind, setKind] = useState('all');
+  const [result, setResult] = useState({ items: [], message: '' });
   useEffect(() => {
     if (!open || !query.trim()) return;
     let live = true;
     const timer = setTimeout(async () => {
       try {
-        const data = await spotifyRequest('/search?' + new URLSearchParams({ q: query.trim(), type: 'track', limit: '10' }));
-        const songs = data.tracks.items.filter(playable);
-        if (live) setResult({ songs, message: songs.length ? '' : 'No matching songs.' });
-      } catch (e) { if (live) setResult({ songs: [], message: e.message }); }
+        const data = await spotifyRequest('/search?' + new URLSearchParams({ q: query.trim(), type: Object.keys(searchKinds).join(','), limit: '10' }));
+        const groups = Object.keys(searchKinds).map(type => (data[type + 's']?.items || [])
+          .filter(item => item?.uri && (type !== 'track' || playable(item))));
+        const items = Array.from({ length:10 }, (_, i) => groups.map(group => group[i]).filter(Boolean)).flat();
+        if (live) setResult({ items, message: items.length ? '' : 'No matches.' });
+      } catch (e) { if (live) setResult({ items: [], message: e.message }); }
     }, 350);
     return () => { live = false; clearTimeout(timer); };
   }, [open, query]);
-  function close() { setOpen(false); setQuery(''); setResult({ songs: [], message: '' }); }
+  function close() { setOpen(false); setQuery(''); setKind('all'); setResult({ items: [], message: '' }); }
+  const visible = result.items.filter(item => kind === 'all' || item.type === kind);
   return <><button className="desk-search" onClick={() => setOpen(true)}><Search size={16}/> Search Spotify</button>
-    {open && <Picker title="Search Spotify" close={close}><input type="search" autoFocus aria-label="Search Spotify tracks" placeholder="Song or artist" value={query}
-      onChange={e => { setQuery(e.target.value); setResult({ songs: [], message: e.target.value.trim() ? 'Searching…' : '' }); }}/>
-      <p role="status">{result.message}</p><div className="picker-list">{result.songs.map(song =>
-        <button disabled={busy} key={song.uri} onClick={() => { close(); play({ uris: [song.uri] }); }}><Thumbnail item={song}/><span>{song.name}<small>{artist(song)}</small></span><span aria-hidden="true">▶</span></button>)}</div>
+    {open && <Picker title="Search Spotify" close={close}><input type="search" autoFocus aria-label="Search songs, albums, playlists and artists" placeholder="Song, album, playlist or artist" value={query}
+      onChange={e => { setQuery(e.target.value); setResult({ items: [], message: e.target.value.trim() ? 'Searching…' : '' }); }}/>
+      <div className="search-kinds" role="group" aria-label="Result type">{Object.entries({ all:'All', ...searchKinds }).map(([type, name]) =>
+        <button key={type} aria-pressed={type === kind} onClick={() => setKind(type)}>{name}</button>)}</div>
+      <p role="status">{result.message || (result.items.length && !visible.length ? 'No matching ' + searchKinds[kind].toLowerCase() + '.' : '')}</p>
+      <div className="picker-list">{visible.map(item => {
+        const collection = item.type === 'album' || item.type === 'playlist';
+        const label = <><Thumbnail item={item}/><span>{item.name}<small>{resultSubtitle(item)}</small></span>
+          <span aria-hidden="true">{collection ? '›' : '▶'}</span></>;
+        const browse = () => { close(); onBrowse(item); };
+        const start = () => { close(); onSelect(item); };
+        return collection
+          ? <CollectionButton key={item.uri} disabled={busy} onBrowse={browse} onPlay={device ? start : browse}
+              aria-label={'Browse ' + item.type + ' ' + item.name}>{label}</CollectionButton>
+          : <button key={item.uri} disabled={busy || !device} aria-label={'Play ' + item.type + ' ' + item.name} onClick={start}>{label}</button>;
+      })}</div>
     </Picker>}</>;
 }
 
-function VinylRack({ songs, choose, busy, message, currentUri }) {
+function VinylRack({ songs, choose, move, busy, message, currentUri }) {
   const rail = useRef(null);
+  const slideTarget = useRef(null);
+  const gesture = useRef(null);
+  const suppressClick = useRef(false);
+  const [drag, setDrag] = useState(null);
   const flight = useRef(null);
   useEffect(() => () => flight.current?.cancel(), []);
   const [edges, setEdges] = useState([true, true]);
@@ -69,15 +123,95 @@ function VinylRack({ songs, choose, busy, message, currentUri }) {
   const sequence = songs.map(song => song.uri).join(',');
   useEffect(() => {
     const el = rail.current;
-    el.scrollLeft = 0;
     setHover('');
+    slideTarget.current = null;
+    setDrag(null);
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     measure();
     return () => observer.disconnect();
   }, [sequence]);
+  useEffect(() => () => {
+    cancelAnimationFrame(gesture.current?.frame);
+    gesture.current?.copy?.remove();
+    gesture.current = null;
+  }, [sequence]);
+  function updateDrag(g) {
+    const delta = g.x - g.start + rail.current.scrollLeft - g.scroll;
+    const to = Math.max(currentUri ? 1 : 0, Math.min(songs.length - 1, g.from + Math.round(delta / g.stride)));
+    g.copy.style.transform = `translate3d(${g.x-g.start}px,${g.y-g.startY-9}px,0) scale(1.08) rotate(-3deg)`;
+    if (g.to !== to) {
+      g.to = to;
+      setDrag({ from:g.from, to, stride:g.stride, sequence });
+    }
+  }
+  function trackPointer() {
+    const g = gesture.current;
+    if (!g?.active) return;
+    const el = rail.current;
+    const box = el.getBoundingClientRect();
+    if (g.x < box.left + 20) el.scrollLeft -= 6;
+    if (g.x > box.right - 20) el.scrollLeft += 6;
+    updateDrag(g);
+    g.frame = requestAnimationFrame(trackPointer);
+  }
+  function pointerDown(e, from) {
+    if (!e.isPrimary || e.button !== 0) return;
+    suppressClick.current = false;
+    if (drag || (from === 0 && currentUri) || songs.length < 2) return;
+    const el = rail.current;
+    gesture.current = { from, to:from, start:e.clientX, startY:e.clientY, x:e.clientX, y:e.clientY, id:e.pointerId, sequence,
+      scroll:el.scrollLeft, stride:Math.max(1, el.children[1].offsetLeft - el.children[0].offsetLeft), button:e.currentTarget };
+  }
+  function pointerMove(e) {
+    const g = gesture.current;
+    if (!g || e.pointerId !== g.id) return;
+    g.x = e.clientX;
+    g.y = e.clientY;
+    if (g.active || Math.hypot(g.x - g.start, g.y - g.startY) < 6) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    g.active = true;
+    suppressClick.current = true;
+    setHover('');
+    const jacket = g.button.querySelector('.record-jacket');
+    const rect = jacket.getBoundingClientRect();
+    g.copy = jacket.cloneNode(true);
+    g.copy.classList.add('carried-jacket');
+    Object.assign(g.copy.style, { left:rect.left+'px', top:rect.top+'px', width:rect.width+'px', height:rect.height+'px' });
+    g.copy.style.setProperty('--paper', g.button.style.getPropertyValue('--paper'));
+    document.body.append(g.copy);
+    setDrag({ from:g.from, to:g.from, stride:g.stride, sequence });
+    trackPointer();
+  }
+  async function finishDrag(e, commit) {
+    const g = gesture.current;
+    if (!g || e.pointerId !== g.id) return;
+    cancelAnimationFrame(g.frame);
+    gesture.current = null;
+    if (commit && g.active) { g.x=e.clientX; g.y=e.clientY; updateDrag(g); }
+    const drop = commit && g.active && !busy && sequence === g.sequence && g.from !== g.to;
+    if (g.copy) {
+      const dx = ((drop ? g.to : g.from) - g.from) * g.stride + g.scroll - rail.current.scrollLeft;
+      const goal = `translateX(${dx}px)`;
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const settle = g.copy.animate([{ transform:g.copy.style.transform }, { transform:goal }], {duration:140, easing:'ease-out', fill:'both'});
+        settle.finished.catch(() => {}).finally(() => g.copy.remove());
+      } else g.copy.remove();
+    }
+    try {
+      if (drop) {
+        setDrag({ from:g.from, to:g.to, stride:g.stride, sequence, settling:true });
+        await move(g.from, g.to);
+      }
+    } finally { setDrag(null); }
+  }
   function slide(direction) {
-    rail.current.scrollBy({ left: direction * rail.current.clientWidth * .8,
+    const el = rail.current;
+    if (songs.length < 2) return;
+    const stride = el.children[1].offsetLeft - el.children[0].offsetLeft;
+    const start = slideTarget.current ?? el.scrollLeft;
+    slideTarget.current = Math.min(el.scrollWidth - el.clientWidth, Math.max(0, start + direction * stride));
+    el.scrollTo({ left: slideTarget.current,
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }
   function showTitle(button, label) {
@@ -86,10 +220,10 @@ function VinylRack({ songs, choose, busy, message, currentUri }) {
     setHover({ label, x: box.left + box.width / 2 - rack.left });
   }
   async function liftRecord(button, song, index) {
-    const disc = button.querySelector('.grooved-disc');
-    const wall = button.closest('.spotify-room').querySelector('.spotify-wall-record .static-vinyl');
-    const from = disc.getBoundingClientRect();
-    const copy = disc.cloneNode(true);
+    const jacket = button.querySelector('.record-jacket');
+    const wall = button.closest('.spotify-room').querySelector('.spotify-wall-record .spotify-art');
+    const from = jacket.getBoundingClientRect();
+    const copy = jacket.cloneNode(true);
     const paper = button.style.getPropertyValue('--paper');
     setHover('');
     const playback = choose(song, index);
@@ -102,7 +236,7 @@ function VinylRack({ songs, choose, busy, message, currentUri }) {
     document.body.append(copy);
     const x = from.left + from.width / 2 - to.left - to.width / 2;
     const y = from.top + from.height / 2 - to.top - to.height / 2;
-    const origin = `translate(${x}px,${y}px) scale(${from.width/to.width},${from.height/to.height}) rotate(-12deg)`;
+    const origin = `translate(${x}px,${y}px) scale(${from.width/to.width},${from.height/to.height}) skewX(-7deg)`;
     const lifted = `translate(${x*.24}px,${y*.22-10}px) scale(.9) rotate(4deg)`;
     const moving = copy.animate([{ transform:origin }, { transform:lifted }],
       { duration:420, easing:'cubic-bezier(.22,.68,.28,1)', fill:'both' });
@@ -122,20 +256,50 @@ function VinylRack({ songs, choose, busy, message, currentUri }) {
     }
   }
   return <div className="vinyl-rack">
+    <h2 className="queue-title">Your queue</h2>
     <button className="rack-arrow" aria-label="Slide records left" disabled={edges[0]} onClick={() => slide(-1)}><ChevronLeft/></button>
-    <div className="vinyl-rail" ref={rail} onScroll={() => { measure(); setHover(''); }} aria-label="Song records">
+    <div className="vinyl-rail" ref={rail} onScroll={() => {
+      if (Math.abs(rail.current.scrollLeft - slideTarget.current) < 1) slideTarget.current = null;
+      measure(); setHover('');
+    }} onWheel={() => { slideTarget.current = null; }} onPointerDownCapture={() => { slideTarget.current = null; }} aria-label="Your queue"
+      onPointerMove={pointerMove} onPointerUp={e => finishDrag(e, true)} onPointerCancel={e => finishDrag(e, false)}
+      onLostPointerCapture={e => { if (e.target === rail.current) finishDrag(e, false); }}
+      onPointerLeave={e => { if (!gesture.current?.active) finishDrag(e, false); }}>
       {songs.map((song, i) => {
         const label = song.name + ' · ' + artist(song);
-        return <button key={song.uri + i} className="vinyl-spine" style={{ '--paper': colors[i % colors.length] }}
+        const artwork = song.album?.images;
+        const cover = artwork?.findLast(image => image.width >= 160)?.url || artwork?.[0]?.url;
+        let shift = 0;
+        const moving = drag?.sequence === sequence ? drag : null;
+        if (moving) {
+          if (i === moving.from && moving.settling) shift = moving.to - moving.from;
+          else if (moving.from < i && i <= moving.to) shift = -1;
+          else if (moving.to <= i && i < moving.from) shift = 1;
+        }
+        return <button key={song.uri + i} data-slot={i} className={'vinyl-spine' + (moving ? ' arranging' : '') + (moving?.from === i && !moving.settling ? ' dragging' : '')}
+          style={{ '--paper': colors[i % colors.length], '--stack': songs.length - i, '--shift':(shift * (moving?.stride || 0)) + 'px' }}
+          onPointerDown={e => pointerDown(e, i)} onDragStart={e => e.preventDefault()}
+          onKeyDown={e => {
+            if (!e.altKey || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
+            e.preventDefault();
+            const to = i + (e.key === 'ArrowLeft' ? -1 : 1);
+            if (Math.min(i,to) >= (currentUri ? 1 : 0) && to < songs.length) move(i,to);
+          }}
+          aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
           aria-current={i === 0 && song.uri === currentUri ? 'true' : undefined}
-          aria-label={'Play ' + label} disabled={busy} onClick={event => liftRecord(event.currentTarget, song, i)}
+          aria-label={'Play ' + label} disabled={busy} onClick={event => {
+            if (event.detail && suppressClick.current) return;
+            liftRecord(event.currentTarget, song, i);
+          }}
           onMouseEnter={e => showTitle(e.currentTarget, label)} onMouseLeave={() => setHover('')} onFocus={e => showTitle(e.currentTarget, label)} onBlur={() => setHover('')}>
-          <i className="grooved-disc" aria-hidden="true"><i className="disc-label"><Thumbnail item={song}/></i></i></button>;
+          <span className="record-jacket" aria-hidden="true">{cover
+            ? <img src={cover} draggable="false" loading="lazy" alt=""/>
+            : <span className="plain-jacket">{song.name}</span>}</span></button>;
       })}
       {!songs.length && <p className="rack-empty" role="status">{message}</p>}
     </div>
     <button className="rack-arrow" aria-label="Slide records right" disabled={edges[1]} onClick={() => slide(1)}><ChevronRight/></button>
-    {hover && <span className="spine-caption" style={{left: hover.x}}>{hover.label}</span>}
+    {hover && !drag && <span className="spine-caption" style={{left: hover.x}}>{hover.label}</span>}
   </div>;
 }
 
@@ -148,7 +312,7 @@ async function loadLibrary(path, append, live) {
   }
 }
 
-export default function RecordDesk({ state, play, chooseQueuedSong, busy, reconnect, device }) {
+export default function RecordDesk({ cabinet, fillDrawers, chosen, browsing, onBrowse, onSelect, queueVersion, state, chooseQueuedSong, queueEdit, startEditedQueue, reorderQueue, clearQueueEdit, busy, reconnect, device }) {
   const [collections, setCollections] = useState([]);
   const [notices, setNotices] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -156,11 +320,8 @@ export default function RecordDesk({ state, play, chooseQueuedSong, busy, reconn
   const [others, setOthers] = useState(false);
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState('recent');
-  const [recent, setRecent] = useState(() => {
-    try { return JSON.parse(sessionStorage.getItem('sleeve.drawer-use')) || {}; } catch { return {}; }
-  });
+  const { slots: drawers, recent } = cabinet;
   const [snapshot, setSnapshot] = useState(null);
-  const [queueVersion, setQueueVersion] = useState(0);
   const current = state?.track_window?.current_track;
   const context = state?.context?.uri;
   const nextUri = state?.track_window?.next_tracks?.[0]?.uri;
@@ -191,7 +352,7 @@ export default function RecordDesk({ state, play, chooseQueuedSong, busy, reconn
     const timer = setInterval(sync, 30000);
     document.addEventListener('visibilitychange', sync);
     return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', sync); };
-  }, [current?.uri, nextUri, context, queueVersion]);
+  }, [current?.uri, nextUri, context, state?.shuffle, queueVersion]);
   const useSnapshot = current && snapshot?.currently_playing?.uri === current.uri;
   const songs = (useSnapshot ? [snapshot.currently_playing, ...(snapshot.queue || [])] :
     [current, ...(state?.track_window?.next_tracks || [])]).filter(playable);
@@ -201,56 +362,66 @@ export default function RecordDesk({ state, play, chooseQueuedSong, busy, reconn
     if (sort === 'recent' && used) return used;
     return (Date.parse(b.savedAt) || 0) - (Date.parse(a.savedAt) || 0);
   });
-  const drawers = ranked.slice(0, 5);
+  useEffect(() => {
+    if (!loading && collections.length) fillDrawers(collections);
+  }, [loading, collections, fillDrawers]);
   const previewSource = songs.length ? null : drawers[0];
   const [preview, setPreview] = useState({ uri: '', songs: [] });
   useEffect(() => {
     if (!previewSource) return;
     let live = true;
-    collectionPage(previewSource).then(records => {
-      if (live) setPreview({ uri: previewSource.uri, songs: records });
+    collectionPage(previewSource).then(page => {
+      if (live) setPreview({ uri: previewSource.uri, songs: page.songs.filter(playable) });
     }).catch(() => { if (live) setPreview({ uri: previewSource.uri, songs: [] }); });
     return () => { live = false; };
   }, [previewSource?.uri, reload]);
   const previewSongs = previewSource && previewSource.uri === preview.uri ? preview.songs : [];
-  const [chosen, setChosen] = useState('');
-  const selected = state ? context : chosen;
-  async function openDrawer(item, trackUri) {
+  const source = context || chosen || previewSource?.uri;
+  const edited = queueEdit && queueEdit.anchor === (current?.uri || '') && (current || queueEdit.source === previewSource?.uri);
+  const rackSongs = edited ? queueEdit.songs : songs.length ? songs : previewSongs;
+  useEffect(() => {
+    if (queueEdit && !current && previewSource && queueEdit.source !== previewSource.uri) clearQueueEdit(null);
+  }, [queueEdit, current, previewSource, clearQueueEdit]);
+  function move(from, to) {
+    const ordered = moveSleeve(rackSongs, from, to, !!current);
+    if (ordered !== rackSongs) return reorderQueue(ordered, edited ? queueEdit.source : source);
+  }
+  const selected = browsing?.uri || (edited ? queueEdit.source : context || chosen);
+  function browse(item) {
     setOthers(false);
-    const selection = { context_uri: item.uri };
-    const known = trackUri || (preview.uri === item.uri && preview.songs[0]?.uri);
-    if (known) selection.offset = { uri: known };
-    if (!await play(selection, known ? undefined : async () => (await collectionPage(item))[0]?.uri)) return;
-    setChosen(item.uri);
-    const history = { ...recent, [item.uri]: Date.now() };
-    setRecent(history);
-    try { sessionStorage.setItem('sleeve.drawer-use', JSON.stringify(history)); } catch {}
-    setQueueVersion(v => v + 1);
-    return true;
+    onBrowse(item);
+  }
+  function quickPlay(item) {
+    setOthers(false);
+    if (device) return onSelect(item);
+    onBrowse(item);
   }
   return <section className="library" aria-label="Record cabinet">
-    <VinylRack songs={songs.length ? songs : previewSongs} busy={busy} currentUri={current?.uri || snapshot?.currently_playing?.uri}
+    <VinylRack songs={rackSongs} move={move} busy={busy} currentUri={current?.uri}
       message={loading ? 'Loading your library…' : 'Open a drawer or search for a song'}
-      choose={(song, index) => songs.length ? chooseQueuedSong(songs, index) : openDrawer(previewSource, song.uri)}/>
+      choose={(song, index) => edited ? startEditedQueue(queueEdit, index)
+        : songs.length ? chooseQueuedSong(songs, index) : onSelect(previewSource, song)}/>
     <div className="shelf-edge"/><div className="cabinet collection-cabinet">
       {Array.from({ length: 5 }, (_, index) => {
         const item = drawers[index];
-        return <button key={item?.uri || index} className={'drawer collection-drawer' + (item && selected === item.uri ? ' pulled' : '')}
-          disabled={!item || busy} aria-pressed={!!item && selected === item.uri} title={item?.name} onClick={() => openDrawer(item)}>
-          <span className="drawer-face"><Thumbnail item={item}/><span>{item?.name || (loading ? 'Loading…' : 'Empty')}</span></span><i className="handle"/></button>;
+        return <CollectionButton key={item?.uri || index} className={'drawer collection-drawer' + (item && selected === item.uri ? ' pulled' : '')}
+          disabled={!item || busy} aria-pressed={!!item && selected === item.uri} title={item && item.name + ' · Double-tap to play'}
+          onBrowse={() => browse(item)} onPlay={() => quickPlay(item)}>
+          <span className="drawer-face"><Thumbnail item={item}/><span>{item?.name || (loading ? 'Loading…' : 'Empty')}</span></span><i className="handle"/></CollectionButton>;
       })}
       <button className={'drawer collection-drawer' + (others || (selected && !drawers.some(row => row.uri === selected) && collections.some(row => row.uri === selected)) ? ' pulled' : '')}
         onClick={() => { setFilter(''); setOthers(true); }}><span className="drawer-face"><Library size={19}/>Others</span><i className="handle"/></button>
     </div><div className="legs"><i/><i/></div>
     {others && <Picker title="Albums & playlists" close={() => setOthers(false)}>
       <input type="search" autoFocus placeholder="Find in your library" aria-label="Filter library" value={filter} onChange={e => setFilter(e.target.value)}/>
-      <div className="picker-tools"><select aria-label="Drawer order" value={sort} onChange={e => setSort(e.target.value)}>
+      <div className="picker-tools"><select aria-label="Library list order" value={sort} onChange={e => setSort(e.target.value)}>
         <option value="recent">Recently used in Sleeve</option><option value="added">Recently saved albums first</option><option value="name">Title A–Z</option></select>
         <button onClick={() => setReload(v => v + 1)} disabled={loading}>Refresh</button></div>
       {!hasAlbumAccess() && <button className="grant-albums" onClick={() => beginLogin(clientId()).catch(e => setNotices([e.message]))}>Connect saved albums to Sleeve</button>}
       {notices.map((notice, i) => <p key={i} role="alert">{notice}</p>)}
       <div className="picker-list">{ranked.filter(row => row.name.toLowerCase().includes(filter.toLowerCase())).map(item =>
-        <button key={item.uri} disabled={busy} onClick={() => openDrawer(item)}><Thumbnail item={item}/><span>{item.name}<small>{item.type}</small></span></button>)}</div>
+        <CollectionButton key={item.uri} disabled={busy} onBrowse={() => browse(item)} onPlay={() => quickPlay(item)}>
+          <Thumbnail item={item}/><span>{item.name}<small>{item.type}</small></span></CollectionButton>)}</div>
       {!ranked.some(row => row.name.toLowerCase().includes(filter.toLowerCase())) && <p>{loading ? 'Loading library…' : 'No matching albums or playlists.'}</p>}
       {!device && <button onClick={reconnect}>Reconnect player</button>}
     </Picker>}

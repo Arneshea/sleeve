@@ -48,6 +48,11 @@ test('API refreshes once on 401, then returns empty success', async () => {
   globalThis.fetch = async url => { if (url.includes('/api/token')) return Response.json({ access_token: 'new', expires_in: 3600 }); requests++; return new Response(null, { status: requests === 1 ? 401 : 204 }); };
   assert.equal(await api.spotifyRequest('/me/player', { method: 'PUT' }), null); assert.equal(requests, 2);
 });
+test('successful playback command does not parse an acknowledgement as JSON', async () => {
+  values.set('sleeve.spotify.session', JSON.stringify({ access_token:'test', expires:Date.now() + 3600000 }));
+  globalThis.fetch = async () => new Response('accepted', { status:200 });
+  assert.equal(await api.spotifyRequest('/me/player/play?device_id=room', { method:'PUT' }), null);
+});
 test('429 respects Retry-After and blocks immediate repeated calls', async () => {
   values.set('sleeve.spotify.session', JSON.stringify({ access_token: 'token', refresh_token: 'refresh', expires: Date.now() + 3600000 }));
   let calls = 0; globalThis.fetch = async () => { calls++; return new Response(null, { status: 429, headers: { 'Retry-After': '10' } }); };

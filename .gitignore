@@ -1,5 +1,7 @@
 node_modules/
 .npm-cache/
 dist/
+sleeve-deploy.zip
+.wrangler/
 .env*
 !.env.example

@@ -47,4 +47,23 @@ Run `node --test tests/spotify-api.test.js` for mocked OAuth, refresh, disconnec
 3. The local pixel room, saved preferences, reduced-motion behavior, and responsive layout are implemented. Real-device performance and a full accessibility audit remain release checks.
 4. Resolve Spotify public-access eligibility before promising a public launch. Premium does not remove the development-mode user limit.
 
-No paid service or hosting is configured.
+## Deploy from GitHub with Cloudflare Workers
+
+In Cloudflare, open the existing `raspy-water-e74d` Worker and connect the GitHub repository from **Settings → Build**. Use the branch you push from as the production branch. The current local branch is `mian`.
+
+Set the build command to `npm run build` and the deploy command to `npx wrangler deploy`. Leave the root directory at the repository root. Under **Build variables and secrets**, set `VITE_SPOTIFY_CLIENT_ID` to your existing Spotify app’s public Client ID. This variable is read at build time.
+
+Deploy the first build and test **Connect Spotify** from the existing HTTPS homepage. Keep `https://raspy-water-e74d.arneshkrsingh242.workers.dev/callback` registered in Spotify. Future pushes to the production branch trigger deployment automatically.
+
+## Deploy with Docker
+
+```sh
+docker build -t sleeve .
+docker run --rm -p 127.0.0.1:8080:80 sleeve
+```
+
+Open http://127.0.0.1:8080 and register `http://127.0.0.1:8080/callback` in the Spotify Developer Dashboard for local testing.
+
+For a hosted deployment, route your HTTPS domain to container port 80 through your hosting provider or reverse proxy. Add that domain’s exact `/callback` URL to the Spotify app’s redirect URIs. Nginx serves the app at that path so the browser can complete sign-in.
+
+Enter your Client ID in the app, or set a default at build time with `docker build --build-arg VITE_SPOTIFY_CLIENT_ID=YOUR_CLIENT_ID -t sleeve .`. The Client ID is public. Keep the Client Secret out of the build.
