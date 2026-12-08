@@ -135,20 +135,27 @@ function VinylRack({ songs, choose, move, remove, busy, message, currentUri, bro
   useEffect(() => () => {
     cancelAnimationFrame(gesture.current?.frame);
     gesture.current?.firebox?.classList.remove('fire-drop-ready');
+    gesture.current?.board?.classList.remove('board-drop-ready');
     gesture.current?.copy?.remove();
     gesture.current = null;
   }, [sequence]);
   function updateDrag(g) {
-    const fire = g.firebox?.getBoundingClientRect();
-    g.overFire = !!fire && g.x >= fire.left && g.x <= fire.right && g.y >= fire.top && g.y <= fire.bottom;
+    const containsPointer = element => {
+      const box = element?.getBoundingClientRect();
+      return !!box && g.x >= box.left && g.x <= box.right && g.y >= box.top && g.y <= box.bottom;
+    };
+    g.overFire = containsPointer(g.firebox);
+    g.overBoard = containsPointer(g.board);
     g.firebox?.classList.toggle('fire-drop-ready', g.overFire);
+    g.board?.classList.toggle('board-drop-ready', g.overBoard);
     const delta = g.x - g.start + rail.current.scrollLeft - g.scroll;
     const to = Math.max(currentUri ? 1 : 0, Math.min(songs.length - 1, g.from + Math.round(delta / g.stride)));
     g.copy.style.transform = `translate3d(${g.x-g.start}px,${g.y-g.startY-9}px,0) scale(1.08) rotate(-3deg)`;
-    if (g.to !== to || g.overFire !== g.highlightedFire) {
+    const overTarget = g.overFire || g.overBoard;
+    if (g.to !== to || overTarget !== g.overTarget) {
       g.to = to;
-      g.highlightedFire = g.overFire;
-      setDrag({ from:g.from, to:g.overFire ? g.from : to, stride:g.stride, sequence });
+      g.overTarget = overTarget;
+      setDrag({ from:g.from, to:overTarget ? g.from : to, stride:g.stride, sequence });
     }
   }
   function trackPointer() {
@@ -156,19 +163,23 @@ function VinylRack({ songs, choose, move, remove, busy, message, currentUri, bro
     if (!g?.active) return;
     const el = rail.current;
     const box = el.getBoundingClientRect();
-    if (g.x < box.left + 20) el.scrollLeft -= 6;
-    if (g.x > box.right - 20) el.scrollLeft += 6;
+    if (g.y >= box.top && g.y <= box.bottom) {
+      if (g.x < box.left + 20) el.scrollLeft -= 6;
+      if (g.x > box.right - 20) el.scrollLeft += 6;
+    }
     updateDrag(g);
     g.frame = requestAnimationFrame(trackPointer);
   }
   function pointerDown(e, from) {
     if (!e.isPrimary || e.button !== 0) return;
     suppressClick.current = false;
-    if (drag || (from === 0 && currentUri) || songs.length < 2) return;
+    if (drag || (from === 0 && currentUri)) return;
     const el = rail.current;
+    const room = el.closest('.spotify-room');
     gesture.current = { from, to:from, start:e.clientX, startY:e.clientY, x:e.clientX, y:e.clientY, id:e.pointerId, sequence,
-      firebox:currentUri ? el.closest('.spotify-room')?.querySelector('.firebox') : null,
-      scroll:el.scrollLeft, stride:Math.max(1, el.children[1].offsetLeft - el.children[0].offsetLeft), button:e.currentTarget };
+      firebox:currentUri ? room?.querySelector('.firebox') : null,
+      board:room?.querySelector('.spotify-wall-record .record-board'),
+      scroll:el.scrollLeft, stride:Math.max(1, (el.children[1] || el.children[0]).offsetLeft - el.children[0].offsetLeft), button:e.currentTarget };
   }
   function pointerMove(e) {
     const g = gesture.current;
@@ -197,6 +208,14 @@ function VinylRack({ songs, choose, move, remove, busy, message, currentUri, bro
     gesture.current = null;
     if (commit && g.active) { g.x=e.clientX; g.y=e.clientY; updateDrag(g); }
     g.firebox?.classList.remove('fire-drop-ready');
+    g.board?.classList.remove('board-drop-ready');
+    if (commit && g.active && !busy && sequence === g.sequence && g.overBoard) {
+      const from = g.copy.getBoundingClientRect();
+      g.copy.remove();
+      setDrag(null);
+      await liftRecord(g.button, songs[g.from], g.from, from);
+      return;
+    }
     if (commit && g.active && !busy && sequence === g.sequence && g.overFire) {
       try {
         if (await remove(g.from)) burnSleeve(g);
@@ -260,10 +279,10 @@ function VinylRack({ songs, choose, move, remove, busy, message, currentUri, bro
     const rack = rail.current.parentElement.getBoundingClientRect();
     setHover({ label, x: box.left + box.width / 2 - rack.left });
   }
-  async function liftRecord(button, song, index) {
+  async function liftRecord(button, song, index, dropOrigin) {
     const jacket = button.querySelector('.record-jacket');
     const wall = button.closest('.spotify-room').querySelector('.spotify-wall-record .spotify-art');
-    const from = jacket.getBoundingClientRect();
+    const from = dropOrigin || jacket.getBoundingClientRect();
     const copy = jacket.cloneNode(true);
     const paper = button.style.getPropertyValue('--paper');
     setHover('');
