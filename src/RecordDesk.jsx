@@ -15,6 +15,14 @@ function resultSubtitle(item) {
   return [item.type === 'album' ? 'Album' : 'Song', artist(item)].filter(Boolean).join(' · ');
 }
 async function collectionPage(source, offset = 0) {
+  if (source.type === 'artist') {
+    const params = new URLSearchParams({ q:'artist:' + source.name, type:'track', limit:'10', offset:String(offset) });
+    const { tracks } = await spotifyRequest('/search?' + params);
+    return {
+      songs:tracks.items.map(track => track?.artists?.some(artist => artist.id === source.id) ? track : null),
+      next:tracks.next && tracks.items.length ? offset + tracks.items.length : null,
+    };
+  }
   const album = source.type === 'album';
   const path = album ? '/albums/' + source.id + '/tracks' : '/playlists/' + source.id + '/items';
   const page = await spotifyRequest(path + '?limit=50&offset=' + offset);
@@ -35,7 +43,7 @@ function Thumbnail({ item }) {
   return url ? <img src={url} alt="" loading="lazy"/> : <Disc3 aria-hidden="true" size={20}/>;
 }
 
-export function CollectionTracks({ item, close, onPlay, busy, device, reconnect }) {
+export function CollectionTracks({ item, close, back, onPlay, busy, device, reconnect }) {
   const [tracks, setTracks] = useState([]);
   const [offset, setOffset] = useState(0);
   const [next, setNext] = useState(null);
@@ -51,22 +59,28 @@ export function CollectionTracks({ item, close, onPlay, busy, device, reconnect 
         position:offset + i, name:song?.name || 'Unavailable track', artist:artist(song || {}),
         playable:playable(song), uri:song?.uri,
       }));
-      setTracks(prior => [...prior, ...rows]);
+      setTracks(prior => [...prior, ...(item.type === 'artist' ? rows.filter(row => row.playable) : rows)]);
       setNext(page.next);
     }).catch(e => { if (live) setError('Spotify could not show these tracks. ' + e.message); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [item, offset, retry]);
   const empty = !loading && !error && !tracks.length;
-  return <TrackList title={item.name} close={close} tracks={tracks} disabled={!device || busy || empty}
-    play={track => { close(); onPlay(item, track || tracks.find(row => row.playable)); }}
+  return <TrackList title={item.name} close={close} back={back} tracks={tracks} disabled={!device || busy || empty}
+    play={track => {
+      close();
+      if (item.type === 'artist' && !track) onPlay(item);
+      else onPlay(item, track || tracks.find(row => row.playable));
+    }}
     status={error || (loading ? 'Loading songs…' : empty ? 'This collection is empty.' : '')}
     footer={<>{error && <button onClick={() => setRetry(n => n + 1)}>Retry track list</button>}
       {!loading && !error && next !== null && <button onClick={() => setOffset(next)}>More songs</button>}
-      {!device && <button onClick={reconnect}>Reconnect player</button>}</>}/>;
+      {!device && reconnect && <button onClick={reconnect}>Reconnect player</button>}</>}/>;
 }
 
-export function TrackSearch({ onSelect, onBrowse, busy, device }) {
+export function TrackSearch({ onSelect, busy, device }) {
+  const [browsing, setBrowsing] = useState(null);
+  const resultScroll = useRef(0);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('all');
@@ -85,19 +99,25 @@ export function TrackSearch({ onSelect, onBrowse, busy, device }) {
     }, 350);
     return () => { live = false; clearTimeout(timer); };
   }, [open, query]);
-  function close() { setOpen(false); setQuery(''); setKind('all'); setResult({ items: [], message: '' }); }
+  function close() {
+    setOpen(false); setBrowsing(null); setQuery(''); setKind('all');
+    setResult({ items: [], message: '' }); resultScroll.current = 0;
+  }
   const visible = result.items.filter(item => kind === 'all' || item.type === kind);
   return <><button className="desk-search" onClick={() => setOpen(true)}><Search size={16}/> Search Spotify</button>
-    {open && <Picker title="Search Spotify" close={close}><input type="search" autoFocus aria-label="Search songs, albums, playlists and artists" placeholder="Song, album, playlist or artist" value={query}
+    {browsing && <CollectionTracks key={browsing.uri} item={browsing} close={close} back={() => setBrowsing(null)}
+      onPlay={onSelect} busy={busy} device={device}/>}
+    {open && !browsing && <Picker title="Search Spotify" close={close}><input type="search" autoFocus aria-label="Search songs, albums, playlists and artists" placeholder="Song, album, playlist or artist" value={query}
       onChange={e => { setQuery(e.target.value); setResult({ items: [], message: e.target.value.trim() ? 'Searching…' : '' }); }}/>
       <div className="search-kinds" role="group" aria-label="Result type">{Object.entries({ all:'All', ...searchKinds }).map(([type, name]) =>
         <button key={type} aria-pressed={type === kind} onClick={() => setKind(type)}>{name}</button>)}</div>
       <p role="status">{result.message || (result.items.length && !visible.length ? 'No matching ' + searchKinds[kind].toLowerCase() + '.' : '')}</p>
-      <div className="picker-list">{visible.map(item => {
-        const collection = item.type === 'album' || item.type === 'playlist';
+      <div className="picker-list" ref={node => { if (node) node.scrollTop = resultScroll.current; }}
+        onScroll={event => { resultScroll.current = event.currentTarget.scrollTop; }}>{visible.map(item => {
+        const collection = item.type !== 'track';
         const label = <><Thumbnail item={item}/><span>{item.name}<small>{resultSubtitle(item)}</small></span>
           <span aria-hidden="true">{collection ? '›' : '▶'}</span></>;
-        const browse = () => { close(); onBrowse(item); };
+        const browse = () => setBrowsing(item);
         const start = () => { close(); onSelect(item); };
         return collection
           ? <CollectionButton key={item.uri} disabled={busy} onBrowse={browse} onPlay={device ? start : browse}

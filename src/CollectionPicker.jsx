@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Play, X } from 'lucide-react';
+import { ArrowLeft, Play, X } from 'lucide-react';
 
 export function CollectionButton({ onBrowse, onPlay, children, ...props }) {
   const pending = useRef(null);
@@ -26,7 +26,7 @@ export function CollectionButton({ onBrowse, onPlay, children, ...props }) {
     style={{ touchAction:'manipulation' }}>{children}</button>;
 }
 
-export function Picker({ title, close, children }) {
+export function Picker({ title, close, back, children }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -35,13 +35,15 @@ export function Picker({ title, close, children }) {
   }, []);
   return <dialog className="desk-picker" ref={ref} aria-label={title} onCancel={close}
     onClick={event => { if (event.target === ref.current) close(); }}>
-    <div className="picker-body"><div className="picker-heading"><h2>{title}</h2>
+    <div className="picker-body"><div className="picker-heading">
+      {back && <button aria-label="Back to search results" onClick={back}><ArrowLeft size={19}/></button>}
+      <h2>{title}</h2>
       <button aria-label="Close" onClick={close}><X size={19}/></button></div>{children}</div>
   </dialog>;
 }
 
-export function TrackList({ title, close, tracks, play, disabled, status, footer }) {
-  return <Picker title={title} close={close}>
+export function TrackList({ title, close, back, tracks, play, disabled, status, footer }) {
+  return <Picker title={title} close={close} back={back}>
     <button className="play-collection" disabled={disabled} onClick={() => play()}><Play size={15}/> Play all</button>
     {status && <p role="status">{status}</p>}
     <div className="picker-list collection-tracks">

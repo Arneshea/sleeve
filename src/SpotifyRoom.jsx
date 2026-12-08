@@ -36,6 +36,7 @@ export default function SpotifyRoom({ onDisconnect }) {
     let selection = { context_uri:item.uri };
     const collection = item.type === 'album' || item.type === 'playlist';
     if (item.type === 'track') selection = { uris:[item.uri] };
+    if (item.type === 'artist' && track?.uri) selection = { uris:[track.uri] };
     if (collection) {
       selection.offset = track?.uri && track.position == null ? { uri:track.uri } : { position:track?.position ?? 0 };
     }
@@ -224,7 +225,7 @@ export default function SpotifyRoom({ onDisconnect }) {
   async function leave() { if (busy) return; await player.current?.pause().catch(() => {}); player.current?.disconnect(); disconnect(); onDisconnect(); }
   return <div className={`app spotify-room ${night ? 'night' : ''}`}>
     <RoomAtmosphere night={night}/>
-    <header><a className="brand" href="#"><Disc3 size={25}/> sleeve<span>your listening room</span></a><TrackSearch onSelect={playItem} onBrowse={setBrowsing} busy={busy} device={device}/><button className="connect" onClick={leave} disabled={busy} aria-label="Disconnect Spotify" title="Disconnect Spotify"><LogOut size={16}/><span>Disconnect Spotify</span></button></header>
+    <header><a className="brand" href="#"><Disc3 size={25}/> sleeve<span>your listening room</span></a><TrackSearch onSelect={playItem} busy={busy} device={device}/><button className="connect" onClick={leave} disabled={busy} aria-label="Disconnect Spotify" title="Disconnect Spotify"><LogOut size={16}/><span>Disconnect Spotify</span></button></header>
     <main><div className="room-heading"><h1>Your records. Your room.</h1><p>A little space for the music you love.</p></div>
       <button className="pull-switch" onClick={toggleLighting} aria-label={night ? 'Switch to day mode' : 'Switch to night mode'} aria-pressed={night}><span className="cord"/><span className="pull"/><span className="switch-hint">{night ? 'lights on' : 'lights out'}</span></button>
       <section className="listening" aria-label="Now playing"><div className="side-note">A slower pace.<br/>A better soundtrack.</div><div className="record-object spotify-wall-record"><RecordBoard image={record.image}/><div className="static-vinyl wall-disc" aria-hidden="true"><i className="wall-label">{record.image && <img src={record.image} alt=""/>}</i></div><div className="sleeve spotify-art">{record.image ? <a href={record.url} target="_blank" rel="noreferrer"><img src={record.image} alt={`${record.title} album cover`}/></a> : <div className="art-placeholder"><Disc3 size={48}/><span>Make room<br/>for your music.</span></div>}</div></div><div className="edition"><span>Music from Spotify</span><strong>Your collection</strong><small>{status}</small></div></section>
