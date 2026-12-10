@@ -121,6 +121,12 @@
   border-color: #967b55;
 }
 .app:not(.night) .desk-picker input { color: #38291f; background: #fbf2e1; border-color: #896f4c; }
+.app:not(.night) header .brand { color: #382318; }
+.app:not(.night) header .brand span { color: #000; }
+.spotify-room:not(.night) .desk-search {
+  color: #000;
+  border: 2px solid #302219;
+}
 .app:not(.night) .desk-picker :is(small, .track-number) { color: #65513d; }
 .app:not(.night) .desk-picker input::placeholder { color: #65513d; opacity: 1; }
 .app:not(.night) .desk-picker button:enabled:hover,
