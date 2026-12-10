@@ -105,6 +105,35 @@
 .picker-list img { width:34px; height:34px; object-fit:contain; }
 .picker-list small { display:block; color:#c2d0ce; font-size:11px; margin-top:2px; }
 .desk-picker p { font-size:12px; }.grant-albums { margin-bottom:10px; }
+
+.app:not(.night) .desk-picker {
+  color-scheme: light;
+  background: #efe4cd;
+  color: #38291f;
+  border-color: #8b6d48;
+  box-shadow: inset 0 0 0 1px #fff3db, 6px 6px #34251d70;
+}
+.app:not(.night) .desk-picker::backdrop { background: #352a205c; }
+.app:not(.night) .desk-picker :is(button, select),
+.spotify-room:not(.night) .desk-search {
+  color: #38291f;
+  background: #e4d3b3;
+  border-color: #967b55;
+}
+.app:not(.night) .desk-picker input { color: #38291f; background: #fbf2e1; border-color: #896f4c; }
+.app:not(.night) .desk-picker :is(small, .track-number) { color: #65513d; }
+.app:not(.night) .desk-picker input::placeholder { color: #65513d; opacity: 1; }
+.app:not(.night) .desk-picker button:enabled:hover,
+.spotify-room:not(.night) .desk-search:hover { background: #d8bd93; }
+.app:not(.night) .desk-picker :is(.play-collection, button[aria-pressed="true"]) {
+  color: #fff4de;
+  background: #70412e;
+  border-color: #513021;
+}
+.app:not(.night) .desk-picker :is(.play-collection, button[aria-pressed="true"]):enabled:hover { background: #573323; }
+.app:not(.night) .desk-picker :focus-visible,
+.spotify-room:not(.night) .desk-search:focus-visible { outline: 2px solid #744124; outline-offset: -3px; }
+.app:not(.night) .desk-picker :is(.play-collection, button[aria-pressed="true"]):focus-visible { outline-color: #fff2d5; }
 @media(max-width:520px) {
   .spotify-room header { gap:5px; }.spotify-room .desk-search { font-size:10px; width:auto; padding:4px; gap:3px; }
   .spotify-room header .connect { padding: 7px; }
